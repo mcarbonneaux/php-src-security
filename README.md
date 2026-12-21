@@ -59,7 +59,8 @@ with `gh workflow run makedist.yml --ref makedist-builds -f refs=...`.
 A commit message line `[delete-releases: <tags>]` deletes those releases and
 their tags; `[delete-releases: generated]` deletes the branch releases
 (`php-<version>-security-<sha>`, and the older `php-<version>-dev-<date>-<sha>`),
-never the `php-X.Y.Z-N` tag releases. Such a push builds nothing.
+and their tags, also those left by releases deleted by hand, never the
+`php-X.Y.Z-N` tag releases. Such a push builds nothing.
 
 ## Adding a PHP branch
 

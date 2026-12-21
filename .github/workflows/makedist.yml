@@ -113,12 +113,20 @@ jobs:
           else
             tags=$(echo "$spec" | tr ' ,' '\n\n' | sed '/^$/d')
           fi
+          if [ "$spec" = generated ]; then
+            # also the tags left by releases deleted without their tag
+            tags=$( (echo "$tags"; git ls-remote --tags --refs "https://github.com/${GITHUB_REPOSITORY}.git" 'php-*' \
+              | sed 's|.*refs/tags/||' | grep -E -- '-(security-[0-9a-f]{10}|dev-[0-9]{8}-[0-9a-f]{10})$') | sed '/^$/d' | sort -u)
+          fi
           for tag in $tags; do
             if echo "$released" | grep -qxF "$tag"; then
               gh release delete "$tag" --cleanup-tag --yes -R "$GITHUB_REPOSITORY"
               echo "deleted release and tag $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+            elif gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$tag" >/dev/null 2>&1; then
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/$tag"
+              echo "deleted tag $tag" | tee -a "$GITHUB_STEP_SUMMARY"
             else
-              echo "::warning::no release $tag"
+              echo "::warning::no release or tag $tag"
             fi
           done
   MAKEDIST:
