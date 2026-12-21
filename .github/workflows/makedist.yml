@@ -3,6 +3,9 @@ run-name: Source tarballs for ${{ inputs.refs || 'all PHP-* branches' }}
 # Builds php.net-like source tarballs (tar.gz, tar.bz2, tar.xz) of the PHP-*
 # branches of this repository with each branch's own makedist script and the
 # generator versions of its last official release (see versions.conf).
+#
+# A push whose commit message contains "[release: <refs>]" builds only those
+# refs and publishes them as GitHub releases, like a manual run with release.
 on:
   push:
     branches:
@@ -22,7 +25,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.refs }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.refs }}-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   REFS:
@@ -30,12 +33,22 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       refs: ${{ steps.refs.outputs.refs }}
+      release: ${{ steps.refs.outputs.release }}
     steps:
       - id: refs
         env:
           INPUT_REFS: ${{ inputs.refs }}
+          INPUT_RELEASE: ${{ inputs.release }}
+          COMMIT_MESSAGE: ${{ github.event_name == 'push' && github.event.head_commit.message || '' }}
         run: |
           set -eu
+          release="${INPUT_RELEASE:-false}"
+          directive=$(printf '%s\n' "${COMMIT_MESSAGE}" | sed -n 's/.*\[release: *\([^]]*\)\].*/\1/p' | head -1)
+          if [ -n "$directive" ]; then
+            INPUT_REFS="$directive"
+            release=true
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
           if [ -n "${INPUT_REFS}" ]; then
             refs=$(echo "${INPUT_REFS}" | tr ' ,' '\n\n' | sed '/^$/d')
           else
@@ -155,7 +168,7 @@ jobs:
           path: ${{ runner.temp }}/dist/
           if-no-files-found: error
       - name: Publish GitHub release
-        if: inputs.release
+        if: needs.REFS.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.cfg.outputs.name }}
