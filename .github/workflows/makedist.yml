@@ -4,7 +4,7 @@ run-name: Source tarballs for ${{ inputs.refs || 'all PHP-* branches' }}
 # branches of this repository with each branch's own makedist script and the
 # generator versions of its last official release (see versions.conf).
 #
-# A push whose commit message contains "[release: <refs>]" builds only those
+# A push whose commit message has a line "[release: <refs>]" builds only those
 # refs and publishes them as GitHub releases, like a manual run with release.
 on:
   push:
@@ -43,7 +43,7 @@ jobs:
         run: |
           set -eu
           release="${INPUT_RELEASE:-false}"
-          directive=$(printf '%s\n' "${COMMIT_MESSAGE}" | sed -n 's/.*\[release: *\([^]]*\)\].*/\1/p' | head -1)
+          directive=$(printf '%s\n' "${COMMIT_MESSAGE}" | sed -n 's/^ *\[release: *\([^]<>]*[^]<> ]\) *\] *$/\1/p' | head -1)
           if [ -n "$directive" ]; then
             INPUT_REFS="$directive"
             release=true

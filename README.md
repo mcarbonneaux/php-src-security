@@ -37,8 +37,8 @@ as its sources were not changed by the security backports.
   name when packaging a `php-*` tag; `name` overrides it for a single ref.
 - **Release**: tick `release` to publish each package as a GitHub release,
   tagged with the package name on the packaged commit. Without access to
-  "Run workflow", push a commit to this branch whose message contains
-  `[release: <refs>]` (e.g. `[release: PHP-5.6-security-backports-openssl11]`):
+  "Run workflow", push a commit to this branch whose message has a line
+  `[release: <refs>]` (alone on its line) (e.g. `[release: PHP-5.6-security-backports-openssl11]`):
   only those refs are built, and released.
 
 The "Run workflow" button only shows for workflows of the default branch:
