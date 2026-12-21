@@ -1,20 +1,26 @@
 name: Makedist
-run-name: Source tarballs for ${{ inputs.refs || 'all PHP-* branches' }}
+run-name: ${{ github.event_name == 'schedule' && 'Release new php-* tags' || format('Source tarballs ({0})', inputs.refs || github.event_name) }}
 # Builds php.net-like source tarballs (tar.gz, tar.bz2, tar.xz) of the PHP-*
 # branches of this repository with each branch's own makedist script and the
 # generator versions of its last official release (see versions.conf).
 #
+# Every hour (schedule, which GitHub only runs on the default branch), each
+# php-* tag of the repository without a GitHub release is built and released
+# under its own name (tag php-5.6.40-16 -> php-5.6.40-16.tar.xz).
+#
 # A push whose commit message has a line "[release: <refs>]" builds only those
-# refs ("all": every PHP-* branch) and publishes them as GitHub releases, like
-# a manual run with release.
+# refs ("all": every PHP-* branch, "tags": the php-* tags without a release)
+# and publishes them as GitHub releases, like a manual run with release.
 on:
   push:
     branches:
       - makedist-builds
+  schedule:
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       refs:
-        description: 'Branches or tags to package, space separated (default: all PHP-* branches)'
+        description: 'Branches or tags to package, space separated ("tags": php-* tags without a release; default: all PHP-* branches)'
         required: false
       name:
         description: 'Package name, only with a single ref (default: tag name, or php-<version>-security-<sha>)'
@@ -26,8 +32,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.refs }}-${{ github.sha }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'tags' || github.sha }}-${{ inputs.refs }}
+  cancel-in-progress: false
 jobs:
   REFS:
     name: List refs
@@ -36,32 +42,53 @@ jobs:
       refs: ${{ steps.refs.outputs.refs }}
       release: ${{ steps.refs.outputs.release }}
     steps:
+      - name: Checkout versions.conf
+        uses: actions/checkout@v5
+        with:
+          sparse-checkout: versions.conf
+          sparse-checkout-cone-mode: false
       - id: refs
         env:
-          INPUT_REFS: ${{ inputs.refs }}
-          INPUT_RELEASE: ${{ inputs.release }}
+          GH_TOKEN: ${{ github.token }}
+          INPUT_REFS: ${{ github.event_name == 'schedule' && 'tags' || inputs.refs }}
+          INPUT_RELEASE: ${{ github.event_name == 'schedule' || inputs.release }}
           COMMIT_MESSAGE: ${{ github.event_name == 'push' && github.event.head_commit.message || '' }}
         run: |
           set -eu
+          repo_url="https://github.com/${GITHUB_REPOSITORY}.git"
           release="${INPUT_RELEASE:-false}"
           directive=$(printf '%s\n' "${COMMIT_MESSAGE}" | sed -n 's/^ *\[release: *\([^]<>]*[^]<> ]\) *\] *$/\1/p' | head -1)
           if [ -n "$directive" ]; then
-            # "all": every PHP-* branch
-            [ "$directive" = all ] && INPUT_REFS= || INPUT_REFS="$directive"
+            INPUT_REFS="$directive"
             release=true
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
-          if [ -n "${INPUT_REFS}" ]; then
-            refs=$(echo "${INPUT_REFS}" | tr ' ,' '\n\n' | sed '/^$/d')
-          else
-            refs=$(git ls-remote --heads "https://github.com/${GITHUB_REPOSITORY}.git" 'PHP-*' \
-              | sed 's|.*refs/heads/||' | sort -V)
-          fi
-          echo "$refs"
-          echo "refs=$(echo "$refs" | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+          case "${INPUT_REFS}" in
+            ''|all)
+              # every PHP-* branch
+              refs=$(git ls-remote --heads "$repo_url" 'PHP-*' | sed 's|.*refs/heads/||' | sort -V) ;;
+            tags)
+              # php-* tags of a PHP branch of versions.conf, without a release yet
+              # (the php-<version>-security-<sha> tags are those of branch releases)
+              branches=$(awk '!/^#/ && NF {print $1}' versions.conf)
+              released=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate --jq '.[].tag_name')
+              refs=$(git ls-remote --tags --refs "$repo_url" 'php-*' | sed 's|.*refs/tags/||' \
+                | grep -vE -- '-security-[0-9a-f]{10}$' \
+                | while read -r tag; do
+                    branch=$(echo "${tag#php-}" | cut -d. -f1,2)
+                    echo "$branches" | grep -qxF "$branch" || continue
+                    echo "$released" | grep -qxF "$tag" && continue
+                    echo "$tag"
+                  done | sort -V) ;;
+            *)
+              refs=$(echo "${INPUT_REFS}" | tr ' ,' '\n\n' | sed '/^$/d') ;;
+          esac
+          echo "${refs:-(nothing to build)}"
+          echo "refs=$(echo "$refs" | sed '/^$/d' | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
   MAKEDIST:
     name: ${{ matrix.ref }}
     needs: REFS
+    if: needs.REFS.outputs.refs != '[]'
     runs-on: ubuntu-22.04
     permissions:
       contents: write

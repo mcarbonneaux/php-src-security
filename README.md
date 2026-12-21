@@ -29,6 +29,14 @@ as its sources were not changed by the security backports.
 
 ## Running it
 
+- **New tags, automatically**: every hour, each `php-*` tag of the repository
+  (for a PHP branch listed in `versions.conf`) that has no GitHub release yet
+  is built and released under its own name: tag `php-5.6.40-16` gives release
+  `php-5.6.40-16` with `php-5.6.40-16.tar.xz`, etc. GitHub runs scheduled
+  workflows only from the default branch: this needs `makedist-builds` to be
+  the default branch of the repository (Settings → General → Default branch).
+  The tags of branch releases (`php-<version>-security-<sha>`) are skipped.
+
 - **All branches**: push to this branch, or run the workflow by hand with
   no input.
 - **Some branches or tags**: Actions → Makedist → Run workflow, `refs`:
@@ -40,7 +48,7 @@ as its sources were not changed by the security backports.
   "Run workflow", push a commit to this branch whose message has a line
   `[release: <refs>]` (alone on its line) (e.g. `[release: PHP-5.6-security-backports-openssl11]`):
   only those refs are built, and released. `[release: all]` releases every
-  `PHP-*` branch.
+  `PHP-*` branch, `[release: tags]` every `php-*` tag without a release.
 
 The "Run workflow" button only shows for workflows of the default branch:
 until this branch is the default one, run it with a push to this branch, or
