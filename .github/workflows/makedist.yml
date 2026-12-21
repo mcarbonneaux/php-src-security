@@ -1,0 +1,171 @@
+name: Makedist
+run-name: Source tarballs for ${{ inputs.refs || 'all PHP-* branches' }}
+# Builds php.net-like source tarballs (tar.gz, tar.bz2, tar.xz) of the PHP-*
+# branches of this repository with each branch's own makedist script and the
+# generator versions of its last official release (see versions.conf).
+on:
+  push:
+    branches:
+      - makedist-builds
+  workflow_dispatch:
+    inputs:
+      refs:
+        description: 'Branches or tags to package, space separated (default: all PHP-* branches)'
+        required: false
+      name:
+        description: 'Package name, only with a single ref (default: tag name, or php-<version>-dev-<date>-<sha>)'
+        required: false
+      release:
+        description: 'Publish each package as a GitHub release (tag = package name)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.refs }}
+  cancel-in-progress: true
+jobs:
+  REFS:
+    name: List refs
+    runs-on: ubuntu-latest
+    outputs:
+      refs: ${{ steps.refs.outputs.refs }}
+    steps:
+      - id: refs
+        env:
+          INPUT_REFS: ${{ inputs.refs }}
+        run: |
+          set -eu
+          if [ -n "${INPUT_REFS}" ]; then
+            refs=$(echo "${INPUT_REFS}" | tr ' ,' '\n\n' | sed '/^$/d')
+          else
+            refs=$(git ls-remote --heads "https://github.com/${GITHUB_REPOSITORY}.git" 'PHP-*' \
+              | sed 's|.*refs/heads/||' | sort -V)
+          fi
+          echo "$refs"
+          echo "refs=$(echo "$refs" | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+  MAKEDIST:
+    name: ${{ matrix.ref }}
+    needs: REFS
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ${{ fromJson(needs.REFS.outputs.refs) }}
+    steps:
+      - name: Checkout build scripts
+        uses: actions/checkout@v5
+        with:
+          path: build
+      - name: Checkout ${{ matrix.ref }}
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+          path: php-src
+      - name: Select reference release and tools
+        id: cfg
+        env:
+          INPUT_NAME: ${{ inputs.name }}
+          REF: ${{ matrix.ref }}
+        run: |
+          set -eu
+          version=$(sed -n 's/^#define PHP_VERSION "\(.*\)"$/\1/p' php-src/main/php_version.h)
+          branch=$(echo "$version" | cut -d. -f1,2)
+          line=$(awk -v b="$branch" '$1 == b' build/versions.conf)
+          if [ -z "$line" ]; then
+            echo "::error::PHP $branch is not in versions.conf"
+            exit 1
+          fi
+          set -- $line
+          if [ -n "${INPUT_NAME}" ]; then
+            name="php-${INPUT_NAME#php-}"
+          elif git -C php-src rev-parse -q --verify "refs/tags/$REF" >/dev/null && [[ "$REF" == php-* ]]; then
+            name="$REF"
+          else
+            name="php-${version}-dev-$(date -u +%Y%m%d)-$(git -C php-src rev-parse --short=10 HEAD)"
+          fi
+          {
+            echo "version=$version"
+            echo "name=$name"
+            echo "reference=$2"
+            echo "reference_sha256=$3"
+            echo "autoconf=$4"
+            echo "bison=$5"
+            echo "re2c=$6"
+          } | tee -a "$GITHUB_OUTPUT"
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y m4 perl make gcc g++ bzip2 xz-utils wget
+      - name: Cache tools
+        id: cache-tools
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tools
+          key: makedist-tools-${{ runner.os }}-ubuntu-22.04-autoconf-${{ steps.cfg.outputs.autoconf }}-bison-${{ steps.cfg.outputs.bison }}-re2c-${{ steps.cfg.outputs.re2c }}-${{ hashFiles('build/scripts/build-tools.sh') }}
+      - name: Build autoconf ${{ steps.cfg.outputs.autoconf }}, bison ${{ steps.cfg.outputs.bison }}, re2c ${{ steps.cfg.outputs.re2c }}
+        if: steps.cache-tools.outputs.cache-hit != 'true'
+        run: |
+          bash build/scripts/build-tools.sh "$RUNNER_TEMP/tools" \
+            "${{ steps.cfg.outputs.autoconf }}" "${{ steps.cfg.outputs.bison }}" "${{ steps.cfg.outputs.re2c }}"
+      - name: Fetch reference release php-${{ steps.cfg.outputs.reference }}
+        env:
+          REFERENCE: php-${{ steps.cfg.outputs.reference }}.tar.xz
+          REFERENCE_SHA256: ${{ steps.cfg.outputs.reference_sha256 }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/reference" && cd "$RUNNER_TEMP/reference"
+          curl -fsSL --retry 3 -o "$REFERENCE" "https://www.php.net/distributions/$REFERENCE"
+          echo "$REFERENCE_SHA256  $REFERENCE" | sha256sum -c -
+          tar xJf "$REFERENCE" --wildcards --strip-components=2 '*/pear/install-pear-nozlib.phar'
+      - name: Run makedist
+        run: |
+          export PATH="$RUNNER_TEMP/tools/bin:$PATH"
+          autoconf --version | head -1
+          bison --version | head -1
+          re2c --version || true
+          bash build/scripts/makedist.sh php-src "$RUNNER_TEMP/dist" \
+            "${{ steps.cfg.outputs.name }}" "$RUNNER_TEMP/reference/install-pear-nozlib.phar"
+      - name: Verify archives
+        run: |
+          bash build/scripts/verify.sh "$RUNNER_TEMP/dist" "${{ steps.cfg.outputs.name }}" \
+            "$RUNNER_TEMP/reference/install-pear-nozlib.phar" \
+            "${{ steps.cfg.outputs.autoconf }}" "${{ steps.cfg.outputs.bison }}"
+      - name: Compare with php-${{ steps.cfg.outputs.reference }}
+        run: |
+          {
+            echo "### ${{ matrix.ref }}: ${{ steps.cfg.outputs.name }}"
+            echo
+            echo "Tools: autoconf ${{ steps.cfg.outputs.autoconf }}, bison ${{ steps.cfg.outputs.bison }}, re2c ${{ steps.cfg.outputs.re2c }}."
+            echo "Generated files compared with php-${{ steps.cfg.outputs.reference }}:"
+            echo
+            bash build/scripts/compare.sh "$RUNNER_TEMP/dist/${{ steps.cfg.outputs.name }}.tar.xz" \
+              "$RUNNER_TEMP/reference/php-${{ steps.cfg.outputs.reference }}.tar.xz"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/dist/SHA256SUMS"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.cfg.outputs.name }}
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+      - name: Publish GitHub release
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.cfg.outputs.name }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/dist"
+          sha=$(git -C "$GITHUB_WORKSPACE/php-src" rev-parse HEAD)
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" ./* --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" ./* --target "$sha" --title "$TAG" \
+              --notes "Source tarballs of ${{ matrix.ref }} ($sha) generated by makedist." -R "$GITHUB_REPOSITORY"
+          fi
