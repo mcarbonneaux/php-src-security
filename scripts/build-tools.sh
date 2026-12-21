@@ -83,9 +83,10 @@ build() {
     fi
     ./configure --prefix="$prefix" "$@" > "$work/$dir.configure.log" 2>&1 \
       || { tail -50 "$work/$dir.configure.log"; exit 1; }
-    make -j"$make_jobs" > "$work/$dir.make.log" 2>&1 \
+    # MAKEINFO=true: the manuals are not needed (and Debian patches need a newer texinfo).
+    make -j"$make_jobs" MAKEINFO=true > "$work/$dir.make.log" 2>&1 \
       || { tail -50 "$work/$dir.make.log"; exit 1; }
-    make install > "$work/$dir.install.log" 2>&1 \
+    make install MAKEINFO=true > "$work/$dir.install.log" 2>&1 \
       || { tail -50 "$work/$dir.install.log"; exit 1; }
   )
 }
