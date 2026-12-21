@@ -5,7 +5,8 @@ run-name: Source tarballs for ${{ inputs.refs || 'all PHP-* branches' }}
 # generator versions of its last official release (see versions.conf).
 #
 # A push whose commit message has a line "[release: <refs>]" builds only those
-# refs and publishes them as GitHub releases, like a manual run with release.
+# refs ("all": every PHP-* branch) and publishes them as GitHub releases, like
+# a manual run with release.
 on:
   push:
     branches:
@@ -45,7 +46,8 @@ jobs:
           release="${INPUT_RELEASE:-false}"
           directive=$(printf '%s\n' "${COMMIT_MESSAGE}" | sed -n 's/^ *\[release: *\([^]<>]*[^]<> ]\) *\] *$/\1/p' | head -1)
           if [ -n "$directive" ]; then
-            INPUT_REFS="$directive"
+            # "all": every PHP-* branch
+            [ "$directive" = all ] && INPUT_REFS= || INPUT_REFS="$directive"
             release=true
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"

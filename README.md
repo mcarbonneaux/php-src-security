@@ -39,7 +39,8 @@ as its sources were not changed by the security backports.
   tagged with the package name on the packaged commit. Without access to
   "Run workflow", push a commit to this branch whose message has a line
   `[release: <refs>]` (alone on its line) (e.g. `[release: PHP-5.6-security-backports-openssl11]`):
-  only those refs are built, and released.
+  only those refs are built, and released. `[release: all]` releases every
+  `PHP-*` branch.
 
 The "Run workflow" button only shows for workflows of the default branch:
 until this branch is the default one, run it with a push to this branch, or
