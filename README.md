@@ -54,6 +54,13 @@ The "Run workflow" button only shows for workflows of the default branch:
 until this branch is the default one, run it with a push to this branch, or
 with `gh workflow run makedist.yml --ref makedist-builds -f refs=...`.
 
+## Creating tags
+
+A commit message line `[tag: <tag>=<branch> ...]` creates each tag on the
+last commit of its branch, then builds and releases them, e.g.
+`[tag: php-7.4.33-2=PHP-7.4-security-backports]`. An existing tag is never
+moved: the run fails if it is on another commit.
+
 ## Deleting releases
 
 A commit message line `[delete-releases: <tags>]` deletes those releases and

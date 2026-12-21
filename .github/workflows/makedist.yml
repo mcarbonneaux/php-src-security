@@ -12,6 +12,9 @@ run-name: ${{ github.event_name == 'schedule' && 'Release new php-* tags' || for
 # refs ("all": every PHP-* branch, "tags": the php-* tags without a release)
 # and publishes them as GitHub releases, like a manual run with release.
 #
+# A line "[tag: <tag>=<branch> ...]" creates each tag on the last commit of
+# its branch (an existing tag is never moved), then builds and releases them.
+#
 # A line "[delete-releases: <tags>]" deletes those releases and their tags
 # ("generated": the branch releases, php-<version>-security-<sha> and the
 # older php-<version>-dev-<date>-<sha>); such a push builds nothing else.
@@ -42,6 +45,8 @@ jobs:
   REFS:
     name: List refs
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       refs: ${{ steps.refs.outputs.refs }}
       release: ${{ steps.refs.outputs.release }}
@@ -62,6 +67,28 @@ jobs:
           repo_url="https://github.com/${GITHUB_REPOSITORY}.git"
           release="${INPUT_RELEASE:-false}"
           directive=$(printf '%s\n' "${COMMIT_MESSAGE}" | sed -n 's/^ *\[release: *\([^]<>]*[^]<> ]\) *\] *$/\1/p' | head -1)
+          tag_directive=$(printf '%s\n' "${COMMIT_MESSAGE}" | sed -n 's/^ *\[tag: *\([^]<>]*[^]<> ]\) *\] *$/\1/p' | head -1)
+          if [ -n "$tag_directive" ]; then
+            # create the tags, then build and release them
+            created=
+            for pair in $tag_directive; do
+              tag=${pair%%=*} branch=${pair#*=}
+              case "$tag" in php-*) ;; *) echo "::error::tag $tag must start with php-"; exit 1 ;; esac
+              sha=$(git ls-remote --heads "$repo_url" "refs/heads/$branch" | cut -f1)
+              [ -n "$sha" ] || { echo "::error::no branch $branch"; exit 1; }
+              existing=$(git ls-remote --tags "$repo_url" "refs/tags/$tag" "refs/tags/$tag^{}" | tail -1 | cut -f1)
+              if [ -z "$existing" ]; then
+                gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/$tag" -f "sha=$sha" >/dev/null
+                echo "created tag $tag on $branch ($sha)" | tee -a "$GITHUB_STEP_SUMMARY"
+              elif [ "$existing" = "$sha" ]; then
+                echo "tag $tag already on $branch ($sha)"
+              else
+                echo "::error::tag $tag already exists on another commit ($existing)"; exit 1
+              fi
+              created="$created $tag"
+            done
+            directive=$created
+          fi
           if [ -n "$directive" ]; then
             INPUT_REFS="$directive"
             release=true
