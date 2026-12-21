@@ -16,7 +16,7 @@ on:
         description: 'Branches or tags to package, space separated (default: all PHP-* branches)'
         required: false
       name:
-        description: 'Package name, only with a single ref (default: tag name, or php-<version>-dev-<date>-<sha>)'
+        description: 'Package name, only with a single ref (default: tag name, or php-<version>-security-<sha>)'
         required: false
       release:
         description: 'Publish each package as a GitHub release (tag = package name)'
@@ -97,7 +97,7 @@ jobs:
           elif git -C php-src rev-parse -q --verify "refs/tags/$REF" >/dev/null && [[ "$REF" == php-* ]]; then
             name="$REF"
           else
-            name="php-${version}-dev-$(date -u +%Y%m%d)-$(git -C php-src rev-parse --short=10 HEAD)"
+            name="php-${version}-security-$(git -C php-src rev-parse --short=10 HEAD)"
           fi
           {
             echo "version=$version"

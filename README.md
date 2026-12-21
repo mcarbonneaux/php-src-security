@@ -33,7 +33,7 @@ as its sources were not changed by the security backports.
   no input.
 - **Some branches or tags**: Actions → Makedist → Run workflow, `refs`:
   e.g. `PHP-5.6-security-backports-openssl11 PHP-7.4-security-backports`.
-- **Package name**: by default `php-<version>-dev-<date>-<sha>`, or the tag
+- **Package name**: by default `php-<version>-security-<sha>`, or the tag
   name when packaging a `php-*` tag; `name` overrides it for a single ref.
 - **Release**: tick `release` to publish each package as a GitHub release,
   tagged with the package name on the packaged commit. Without access to
