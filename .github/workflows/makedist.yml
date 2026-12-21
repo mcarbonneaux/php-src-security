@@ -11,6 +11,10 @@ run-name: ${{ github.event_name == 'schedule' && 'Release new php-* tags' || for
 # A push whose commit message has a line "[release: <refs>]" builds only those
 # refs ("all": every PHP-* branch, "tags": the php-* tags without a release)
 # and publishes them as GitHub releases, like a manual run with release.
+#
+# A line "[delete-releases: <tags>]" deletes those releases and their tags
+# ("generated": the branch releases, php-<version>-security-<sha> and the
+# older php-<version>-dev-<date>-<sha>); such a push builds nothing else.
 on:
   push:
     branches:
@@ -61,6 +65,10 @@ jobs:
           if [ -n "$directive" ]; then
             INPUT_REFS="$directive"
             release=true
+          elif printf '%s\n' "${COMMIT_MESSAGE}" | grep -q '^ *\[delete-releases: '; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "refs=[]" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
           case "${INPUT_REFS}" in
@@ -85,6 +93,34 @@ jobs:
           esac
           echo "${refs:-(nothing to build)}"
           echo "refs=$(echo "$refs" | sed '/^$/d' | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+  DELETE:
+    name: Delete releases
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[delete-releases:')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -eu
+          spec=$(printf '%s\n' "${COMMIT_MESSAGE}" | sed -n 's/^ *\[delete-releases: *\([^]<>]*[^]<> ]\) *\] *$/\1/p' | head -1)
+          [ -n "$spec" ] || { echo "No [delete-releases: ...] line"; exit 0; }
+          released=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate --jq '.[].tag_name')
+          if [ "$spec" = generated ]; then
+            tags=$(echo "$released" | grep -E -- '-(security-[0-9a-f]{10}|dev-[0-9]{8}-[0-9a-f]{10})$' || true)
+          else
+            tags=$(echo "$spec" | tr ' ,' '\n\n' | sed '/^$/d')
+          fi
+          for tag in $tags; do
+            if echo "$released" | grep -qxF "$tag"; then
+              gh release delete "$tag" --cleanup-tag --yes -R "$GITHUB_REPOSITORY"
+              echo "deleted release and tag $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::no release $tag"
+            fi
+          done
   MAKEDIST:
     name: ${{ matrix.ref }}
     needs: REFS

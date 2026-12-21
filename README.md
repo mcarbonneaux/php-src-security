@@ -54,6 +54,13 @@ The "Run workflow" button only shows for workflows of the default branch:
 until this branch is the default one, run it with a push to this branch, or
 with `gh workflow run makedist.yml --ref makedist-builds -f refs=...`.
 
+## Deleting releases
+
+A commit message line `[delete-releases: <tags>]` deletes those releases and
+their tags; `[delete-releases: generated]` deletes the branch releases
+(`php-<version>-security-<sha>`, and the older `php-<version>-dev-<date>-<sha>`),
+never the `php-X.Y.Z-N` tag releases. Such a push builds nothing.
+
 ## Adding a PHP branch
 
 Add a line to `versions.conf` with the reference release, its sha256 and the
